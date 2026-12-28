@@ -1,0 +1,64 @@
+name: DevSecOps Security Pipeline
+
+on:
+  # Scans incoming PRs (GitHub automatically checks out the temporary merge commit)
+  pull_request:
+    branches: [ main, master ]
+  # Scans already present code when merged or pushed directly
+  push:
+    branches: [ main, master ]
+  # Allows you to manually trigger a full scan of existing code anytime from the Actions tab
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # 1. SECRET SCANNING (Scans full Git history & PR commits for leaked credentials)
+  gitleaks-scan:
+    name: Gitleaks (Secrets)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full Git history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # Required so Gitleaks can scan past commits and PR diffs
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }} # Uncomment only if using a GitHub Organization repo
+
+  # 2. VULNERABILITY SCANNING (Scans OS packages, dependencies & libraries for CVEs)
+  trivy-scan:
+    name: Trivy (Dependencies & CVEs)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4 # Default fetch-depth: 1 is fast and sufficient
+
+      - name: Run Trivy filesystem & dependency scan
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'table'
+          exit-code: '1' # Fails the job and blocks the PR if issues are found
+          ignore-unfixed: true # Ignores CVEs that do not have a patch available yet
+          severity: 'CRITICAL,HIGH'
+
+  # 3. INFRASTRUCTURE AS CODE (IaC) SCANNING (Scans Terraform, Kubernetes, Dockerfile, YAML)
+  checkov-scan:
+    name: Checkov (IaC & Misconfigurations)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Run Checkov IaC scan
+        uses: bridgecrewio/checkov-action@master
+        with:
+          directory: .
+          quiet: true # Displays only failed checks in logs for easier reading
+          soft_fail: false # Ensures the job fails and blocks the PR on misconfigurations
